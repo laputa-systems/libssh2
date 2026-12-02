@@ -79,7 +79,11 @@ struct crypt_ctx {
     SSH2_CIPHER_T(algo);
     ssh2_cipher_ctx h;
     int privkeyfile;  /* for chachapoly decrypt */
+#ifdef LIBSSH2_GRAVIOLA
+    libssh2_graviola_ssh_cipher *chachapoly_ctx;
+#else
     struct chachapoly_ctx chachapoly_ctx;
+#endif
 };
 
 #if LIBSSH2_AES_GCM || LIBSSH2_AES_CTR || LIBSSH2_AES_CBC || \
@@ -399,7 +403,13 @@ static int crypt_init_chacha20_poly(LIBSSH2_SESSION *session,
     ctx->privkeyfile = privkeyfile;
     ctx->algo = method->algo;
 
+#ifdef LIBSSH2_GRAVIOLA
+    ctx->chachapoly_ctx = method->secret_len == 64 ?
+        libssh2_graviola_ssh_cipher_new(secret) : NULL;
+    if(!ctx->chachapoly_ctx) {
+#else
     if(chachapoly_init(&ctx->chachapoly_ctx, secret, method->secret_len)) {
+#endif
         SSH2_FREE(session, ctx);
         return -1;  /* fail */
     }
@@ -424,6 +434,21 @@ static int crypt_encrypt_chacha20_poly_buffer(LIBSSH2_SESSION *session,
     (void)firstlast;
 
     if(ctx) {
+#ifdef LIBSSH2_GRAVIOLA
+        if(ctx->encrypt) {
+            if(buf_len < 4)
+                return 1;
+            ret = !libssh2_graviola_ssh_cipher_packet(ctx->chachapoly_ctx,
+                                                       seqno, buf, buf_len, 1);
+        }
+        else if(!ctx->privkeyfile && buf_len >= 4 && buf_len <= SIZE_MAX - 4) {
+            ret = !libssh2_graviola_ssh_cipher_packet(ctx->chachapoly_ctx,
+                                                       seqno, buf,
+                                                       buf_len + 4, 0);
+            if(!ret)
+                memmove(buf, buf + 4, buf_len - 4);
+        }
+#else
         if(ctx->encrypt) {
             /* requires out_buf to be large enough to hold encrypted output
                plus auth tag (auth len)
@@ -452,6 +477,7 @@ static int crypt_encrypt_chacha20_poly_buffer(LIBSSH2_SESSION *session,
             /* for private key decryption */
             ret = chachapoly_crypt(&ctx->chachapoly_ctx, seqno, buf, buf,
                                    buf_len, 0, ctx->encrypt);
+#endif
     }
 
     return ret == 0 ? 0 : 1;  /* success: 0, fail: 1 */
@@ -468,8 +494,20 @@ static int crypt_get_length_chacha20_poly(LIBSSH2_SESSION *session,
 
     (void)session;
 
+#ifdef LIBSSH2_GRAVIOLA
+    if(!ctx || data_size < 4)
+        return 1;
+    {
+        unsigned char length[4];
+        ret = !libssh2_graviola_ssh_cipher_length(ctx->chachapoly_ctx, seqno,
+                                                   data, length);
+        if(!ret)
+            *len = ssh2_ntohu32(length);
+    }
+#else
     ret = chachapoly_get_length(&ctx->chachapoly_ctx, len, seqno, data,
                                 data_size);
+#endif
 
     return ret == 0 ? 0 : 1;  /* success: 0, fail: 1 */
 }
@@ -478,6 +516,9 @@ static int crypt_dtor_chacha20_poly(LIBSSH2_SESSION *session, void **abstract)
 {
     struct crypt_ctx **cctx = (struct crypt_ctx **)abstract;
     if(cctx && *cctx) {
+#ifdef LIBSSH2_GRAVIOLA
+        libssh2_graviola_ssh_cipher_free((*cctx)->chachapoly_ctx);
+#endif
         SSH2_FREE(session, *cctx);
         *abstract = NULL;
     }

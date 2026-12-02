@@ -142,6 +142,9 @@ add_library(${LIB_NAME} ALIAS ${LIB_SELECTED})
 ## Installation
 
 if(NOT LIBSSH2_DISABLE_INSTALL)
+  if(CRYPTO_BACKEND STREQUAL "Graviola")
+    install(FILES "${GRAVIOLA_BRIDGE_LIBRARY}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+  endif()
   install(FILES
     "${PROJECT_SOURCE_DIR}/include/libssh2.h"
     "${PROJECT_SOURCE_DIR}/include/libssh2_publickey.h"
@@ -316,6 +319,10 @@ if(NOT LIBSSH2_DISABLE_INSTALL)
 
     string(REPLACE ";" " " LIBSSH2_PC_LIBS_PRIVATE "${LIBSSH2_PC_LIBS_PRIVATE}")
   endif()
+  if(CRYPTO_BACKEND STREQUAL "Graviola")
+    get_filename_component(_graviola_libdir "${GRAVIOLA_BRIDGE_LIBRARY}" DIRECTORY)
+    list(REMOVE_ITEM _ldflags "-L${_graviola_libdir}")
+  endif()
   if(_ldflags)
     list(REMOVE_DUPLICATES _ldflags)
     string(REPLACE ";" " " _ldflags "${_ldflags}")
@@ -356,6 +363,7 @@ if(NOT LIBSSH2_DISABLE_INSTALL)
   #   LIBSSH2_VERSION
   #   libdir
   #   prefix
+  string(REPLACE "_" "-" LIBSSH2_PC_VERSION "${LIBSSH2_VERSION}")
   configure_file("${PROJECT_SOURCE_DIR}/libssh2.pc.in" "libssh2.pc" @ONLY)
   install(
     FILES "${CMAKE_CURRENT_BINARY_DIR}/libssh2.pc"

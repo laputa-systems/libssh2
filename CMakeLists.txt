@@ -394,7 +394,22 @@ configure_file("src/libssh2_config_cmake.h.in"
 ## Cryptography backend choice
 
 set(CRYPTO_BACKEND "" CACHE
-  STRING "The backend to use for cryptography: Libgcrypt, mbedTLS, OpenSSL, WinCNG, wolfSSL, or empty to try any available")
+  STRING "The backend to use for cryptography: Graviola, Libgcrypt, mbedTLS, OpenSSL, WinCNG, wolfSSL, or empty to try any available")
+
+if(CRYPTO_BACKEND STREQUAL "Graviola")
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "Graviola backend currently supports Linux only")
+  endif()
+  set(GRAVIOLA_BRIDGE_LIBRARY "" CACHE FILEPATH "Graviola bridge static library")
+  if(NOT EXISTS "${GRAVIOLA_BRIDGE_LIBRARY}")
+    message(FATAL_ERROR "GRAVIOLA_BRIDGE_LIBRARY must identify the built bridge archive")
+  endif()
+  set(CRYPTO_BACKEND_DEFINE "LIBSSH2_GRAVIOLA")
+  get_filename_component(GRAVIOLA_BRIDGE_NAME "${GRAVIOLA_BRIDGE_LIBRARY}" NAME)
+  add_library(libssh2::graviola STATIC IMPORTED)
+  set_target_properties(libssh2::graviola PROPERTIES IMPORTED_LOCATION "${GRAVIOLA_BRIDGE_LIBRARY}")
+  list(APPEND LIBSSH2_LIBS libssh2::graviola "${CMAKE_DL_LIBS}" pthread m)
+endif()
 
 # If the crypto backend was given, rather than searching for the first
 # we are able to find, the find_package commands must abort configuration

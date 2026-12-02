@@ -17,6 +17,7 @@ CSOURCES =              \
   kex.c                 \
   knownhost.c           \
   libgcrypt.c           \
+  graviola.c            \
   mac.c                 \
   mbedtls.c             \
   misc.c                \
@@ -43,6 +44,7 @@ HHEADERS =              \
   comp.h                \
   crypto.h              \
   crypto_config.h       \
+  graviola.h            \
   libgcrypt.h           \
   libssh2_priv.h        \
   libssh2_setup.h       \

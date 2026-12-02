@@ -28,6 +28,8 @@ AC_MSG_CHECKING([libssh2 version])
 AC_MSG_RESULT($LIBSSH2_VERSION)
 
 AC_SUBST(LIBSSH2_VERSION)
+LIBSSH2_PC_VERSION=`printf '%s' "$LIBSSH2_VERSION" | tr '_' '-'`
+AC_SUBST(LIBSSH2_PC_VERSION)
 
 dnl Check for the OS.
 dnl Daniel's note: this should not be necessary and we need to work to
