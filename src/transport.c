@@ -189,14 +189,11 @@ static int transport_decrypt(LIBSSH2_SESSION *session, unsigned char *source,
 static int transport_fullpacket(LIBSSH2_SESSION *session,
                                 int encrypted /* 1 or 0 */)
 {
-    unsigned char macbuf[MAX_MACSIZE];
     struct transportpacket *p = &session->packet;
     int rc;
     int compressed;
     const struct mac_method *remote_mac = NULL;
     uint32_t seq = session->remote.seqno;
-
-    memset(macbuf, '\0', sizeof(macbuf));
 
     if(!encrypted ||
        (!CRYPT_FLAG_R(session, SSH2_CRYPT_FLAG_REQUIRES_FULL_PACKET) &&
@@ -212,28 +209,29 @@ static int transport_fullpacket(LIBSSH2_SESSION *session,
             /* Calculate MAC hash */
             int etm = remote_mac->etm;
             size_t mac_len = remote_mac->mac_len;
-            if(etm)  /* store hash here */
-                remote_mac->hash(session, macbuf,
-                                 session->remote.seqno,
-                                 p->payload, p->total_num - mac_len,
-                                 NULL, 0,
-                                 &session->remote.mac_abstract);
-            else  /* store hash here */
-                remote_mac->hash(session, macbuf,
-                                 session->remote.seqno,
-                                 p->init, 5,
-                                 p->payload,
-                                 session->fullpacket_payload_len,
-                                 &session->remote.mac_abstract);
+            if(etm)
+                rc = ssh2_mac_verify(session, remote_mac,
+                                     session->remote.seqno,
+                                     p->payload, p->total_num - mac_len,
+                                     NULL, 0, &session->remote.mac_abstract,
+                                     p->payload + p->total_num - mac_len);
+            else
+                rc = ssh2_mac_verify(session, remote_mac,
+                                     session->remote.seqno, p->init, 5,
+                                     p->payload, session->fullpacket_payload_len,
+                                     &session->remote.mac_abstract,
+                                     p->payload + p->total_num - mac_len);
+
+            if(rc < 0)
+                return ssh2_err(session, LIBSSH2_ERROR_MAC_FAILURE,
+                                "Failed to calculate MAC");
 
             /* Compare the calculated hash with the MAC we read from
              * the network. The read one is at the end of the payload
              * buffer. Note that 'payload_len' here is the packet_length
              * field which includes the padding but not the MAC.
              */
-            if(ssh2_timingsafe_bcmp(macbuf,
-                                    p->payload + p->total_num - mac_len,
-                                    mac_len)) {
+            if(rc) {
                 ssh2_deb((session, LIBSSH2_TRACE_SOCKET, "Failed MAC check"));
                 session->fullpacket_macstate = SSH2_MAC_INVALID;
             }
