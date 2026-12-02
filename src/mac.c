@@ -40,7 +40,7 @@ int ssh2_mac_verify(LIBSSH2_SESSION *session, const struct mac_method *method,
                     size_t addtl_len, void **abstract,
                     const unsigned char *expected)
 {
-    unsigned char computed[MAX_MACSIZE];
+    unsigned char computed[MAX_MACSIZE] = {0};
     if(method->mac_len < 0 || method->mac_len > MAX_MACSIZE ||
        method->hash(session, computed, seqno, packet, packet_len,
                     addtl, addtl_len, abstract))
