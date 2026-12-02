@@ -57,5 +57,10 @@ struct mac_method {
 
 const struct mac_method **ssh2_mac_methods(void);
 const struct mac_method *ssh2_mac_override(const struct crypt_method *crypt);
+int ssh2_mac_verify(LIBSSH2_SESSION *session, const struct mac_method *method,
+                    uint32_t seqno, const unsigned char *packet,
+                    size_t packet_len, const unsigned char *addtl,
+                    size_t addtl_len, void **abstract,
+                    const unsigned char *expected);
 
 #endif /* LIBSSH2_MAC_H */

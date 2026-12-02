@@ -358,6 +358,7 @@ static int kex_finish(LIBSSH2_SESSION *session,
     return 0;
 }
 
+#ifndef LIBSSH2_GRAVIOLA
 static void kex_diffie_hellman_state_cleanup(
     LIBSSH2_SESSION *session, struct kmdhgGPshakex_state *exchange_state)
 {
@@ -1377,6 +1378,7 @@ dh_gex_clean_exit:
     return ret;
 }
 
+#endif
 #if LIBSSH2_ECDSA || LIBSSH2_ED25519
 /*
  * Create and verify EC[+PQ hybrid] SHA hash with a given digest size
@@ -2738,6 +2740,7 @@ clean_exit:
 #define KEX_METHOD_FLAG_REQ_ENC_HOSTKEY  0x0001
 #define KEX_METHOD_FLAG_REQ_SIGN_HOSTKEY 0x0002
 
+#ifndef LIBSSH2_GRAVIOLA
 #ifdef LIBSSH2_KEX_SHA1_ENABLE
 static const struct kex_method kex_method_diffie_hellman_group1_sha1 = {
     "diffie-hellman-group1-sha1",
@@ -2792,6 +2795,7 @@ kex_method_diffie_hellman_group_exchange_sha256 = {
     kex_diffie_hellman_cleanup,
     KEX_METHOD_FLAG_REQ_SIGN_HOSTKEY,
 };
+#endif
 
 #if LIBSSH2_ECDSA
 static const struct kex_method kex_method_ecdh_sha2_nistp256 = {
@@ -2890,6 +2894,7 @@ static const struct kex_method *kex_methods[] = {
     &kex_method_ecdh_sha2_nistp384,
     &kex_method_ecdh_sha2_nistp521,
 #endif
+#ifndef LIBSSH2_GRAVIOLA
     &kex_method_diffie_hellman_group_exchange_sha256,
     &kex_method_diffie_hellman_group16_sha512,
     &kex_method_diffie_hellman_group18_sha512,
@@ -2898,6 +2903,7 @@ static const struct kex_method *kex_methods[] = {
     &kex_method_diffie_hellman_group14_sha1,
     &kex_method_diffie_hellman_group1_sha1,
     &kex_method_diffie_hellman_group_exchange_sha1,
+#endif
 #endif
     &kex_method_extension_negotiation,
     &kex_method_strict_client_extension,

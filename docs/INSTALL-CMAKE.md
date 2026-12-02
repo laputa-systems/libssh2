@@ -73,6 +73,15 @@ The following options are available:
    information, visit:
    <https://cmake.org/cmake/help/v3.18/manual/cmake-packages.7.html>
 
+   The experimental Linux `Graviola` backend requires
+   `GRAVIOLA_BRIDGE_LIBRARY` to name the built `graviola-bridge` archive.
+   It supports Curve25519 key exchange, Ed25519 host keys, ChaCha20-Poly1305,
+   and Ed25519 SSH-agent authentication. File-based private keys and other key
+   exchanges, host keys, and ciphers are unavailable.
+   Build the archive with `cargo build --locked --release --manifest-path
+   graviola-bridge/Cargo.toml` and point `GRAVIOLA_BRIDGE_LIBRARY` at
+   `graviola-bridge/target/release/libgraviola_ssh2_bridge.a`.
+
 * `ENABLE_ZLIB_COMPRESSION=ON`
 
    Use [zlib](https://zlib.net/) for payload compression.

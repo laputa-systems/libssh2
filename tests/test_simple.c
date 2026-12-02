@@ -232,6 +232,7 @@ static int test_knownhost_ipv6(LIBSSH2_SESSION *session)
     return err > 0;
 }
 
+#ifndef LIBSSH2_GRAVIOLA
 static int test_ssh2_dh_validate(void)
 {
     struct tbn {
@@ -273,6 +274,36 @@ static int test_ssh2_dh_validate(void)
 
     return err > 0;
 }
+#endif
+
+#ifdef LIBSSH2_GRAVIOLA
+static int test_graviola_algorithms(LIBSSH2_SESSION *session)
+{
+    const char **algs = NULL;
+    int count, i, found = 0, bad = 0;
+
+    count = libssh2_session_supported_algs(session, LIBSSH2_METHOD_KEX, &algs);
+    if(count < 0)
+        return 1;
+    for(i = 0; i < count; i++) {
+        if(!strcmp(algs[i], "curve25519-sha256"))
+            found = 1;
+        if(!strncmp(algs[i], "diffie-hellman-", 15))
+            bad = 1;
+    }
+    libssh2_free(session, algs);
+    if(!found || bad)
+        return 1;
+
+    algs = NULL;
+    count = libssh2_session_supported_algs(session, LIBSSH2_METHOD_CRYPT_CS, &algs);
+    if(count < 0)
+        return 1;
+    bad = count != 1 || strcmp(algs[0], "chacha20-poly1305@openssh.com");
+    libssh2_free(session, algs);
+    return bad;
+}
+#endif
 
 static int test_ssh2_bn_from_bin(void)
 {
@@ -789,7 +820,11 @@ int main(int argc, char *argv[])
 
     rc = test_ssh2_base64_decode(session);
     rc |= test_knownhost_ipv6(session);
+#ifndef LIBSSH2_GRAVIOLA
     rc |= test_ssh2_dh_validate();
+#else
+    rc |= test_graviola_algorithms(session);
+#endif
     rc |= test_ssh2_bn_from_bin();
     rc |= test_ssh2_scp_parse_c_fields();
     rc |= test_sftp_mkdir_resume_fail_cleanup();

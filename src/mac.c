@@ -32,6 +32,21 @@
 
 #include "libssh2_priv.h"
 #include "mac.h"
+#include "misc.h"
+
+int ssh2_mac_verify(LIBSSH2_SESSION *session, const struct mac_method *method,
+                    uint32_t seqno, const unsigned char *packet,
+                    size_t packet_len, const unsigned char *addtl,
+                    size_t addtl_len, void **abstract,
+                    const unsigned char *expected)
+{
+    unsigned char computed[MAX_MACSIZE] = {0};
+    if(method->mac_len < 0 || method->mac_len > MAX_MACSIZE ||
+       method->hash(session, computed, seqno, packet, packet_len,
+                    addtl, addtl_len, abstract))
+        return LIBSSH2_ERROR_MAC_FAILURE;
+    return ssh2_timingsafe_bcmp(computed, expected, (size_t)method->mac_len) ? 1 : 0;
+}
 
 #if defined(LIBSSH2DEBUG) && defined(LIBSSH2_MAC_NONE_INSECURE)
 /*

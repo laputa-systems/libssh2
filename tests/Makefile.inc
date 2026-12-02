@@ -56,6 +56,7 @@ CONTAINER_TESTS_STATIC = \
   test_hostkey
 
 STANDALONE_TESTS_STATIC = \
+  test_mac_failure \
   test_simple
 
 # Copy of the above for Makefile.am.
@@ -63,6 +64,7 @@ STANDALONE_TESTS_STATIC = \
 test_auth_keyboard_info_request_LDFLAGS = -static
 test_hostkey_LDFLAGS = -static
 test_simple_LDFLAGS = -static
+test_mac_failure_LDFLAGS = -static
 
 librunner_la_SOURCES = \
   runner.c runner.h \

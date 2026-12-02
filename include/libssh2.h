@@ -1049,8 +1049,12 @@ typedef enum {
     libssh2_gcrypt,
     libssh2_mbedtls,
     libssh2_wincng,
-    libssh2_os400qc3
+    libssh2_os400qc3,
+    libssh2_graviola
 } libssh2_crypto_engine_t;
+
+#define LIBSSH2_CRYPTO_ENGINE_GRAVIOLA 1
+LIBSSH2_API int libssh2_graviola_backend(void);
 
 LIBSSH2_API libssh2_crypto_engine_t libssh2_crypto_engine(void);
 LIBSSH2_API const char *libssh2_build_options(void);
