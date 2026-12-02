@@ -105,6 +105,7 @@ static int bcrypt_pbkdf(const char *pass, size_t passlen,
     size_t i, j, amt, stride;
     uint32_t count;
     size_t origkeylen = keylen;
+    int ret = -1;
 
     /* nothing crazy */
     if(rounds < 1)
@@ -124,10 +125,8 @@ static int bcrypt_pbkdf(const char *pass, size_t passlen,
 
     /* collapse password */
     if(!ssh2_hash(SSH2_SHA512_ALG, pass, passlen,
-                  sha2pass, sizeof(sha2pass))) {
-        free(countsalt);
-        return -1;
-    }
+                  sha2pass, sizeof(sha2pass)))
+        goto out;
 
     /* generate key, sizeof(out) at a time */
     for(count = 1; keylen > 0; count++) {
@@ -138,11 +137,8 @@ static int bcrypt_pbkdf(const char *pass, size_t passlen,
 
         /* first round, salt is salt */
         if(!ssh2_hash(SSH2_SHA512_ALG, countsalt, saltlen + 4,
-                      sha2salt, sizeof(sha2salt))) {
-            ssh2_explicit_zero(out, sizeof(out));
-            free(countsalt);
-            return -1;
-        }
+                      sha2salt, sizeof(sha2salt)))
+            goto out;
 
         bcrypt_hash(sha2pass, sha2salt, tmpout);
         memcpy(out, tmpout, sizeof(out));
@@ -150,11 +146,8 @@ static int bcrypt_pbkdf(const char *pass, size_t passlen,
         for(i = 1; i < rounds; i++) {
             /* subsequent rounds, salt is previous output */
             if(!ssh2_hash(SSH2_SHA512_ALG, tmpout, sizeof(tmpout),
-                          sha2salt, sizeof(sha2salt))) {
-                ssh2_explicit_zero(out, sizeof(out));
-                free(countsalt);
-                return -1;
-            }
+                          sha2salt, sizeof(sha2salt)))
+                goto out;
 
             bcrypt_hash(sha2pass, sha2salt, tmpout);
             for(j = 0; j < sizeof(out); j++)
@@ -174,11 +167,15 @@ static int bcrypt_pbkdf(const char *pass, size_t passlen,
         keylen -= i;
     }
 
-    /* zap */
+    ret = 0;
+out:
     ssh2_explicit_zero(out, sizeof(out));
+    ssh2_explicit_zero(tmpout, sizeof(tmpout));
+    ssh2_explicit_zero(sha2pass, sizeof(sha2pass));
+    ssh2_explicit_zero(sha2salt, sizeof(sha2salt));
+    ssh2_explicit_zero(countsalt, saltlen + 4);
     free(countsalt);
-
-    return 0;
+    return ret;
 }
 
 /* Wrapper */

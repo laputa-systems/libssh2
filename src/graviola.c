@@ -156,6 +156,7 @@ int ssh2_ed25519_new_public(ssh2_ed25519_ctx **ctx, LIBSSH2_SESSION *session,
     if(!*ctx)
         return -1;
     memcpy((*ctx)->public_key, key, 32);
+    (*ctx)->private_key = NULL;
     return 0;
 }
 
@@ -172,26 +173,176 @@ int ssh2_ed25519_verify(ssh2_ed25519_ctx *ctx, LIBSSH2_SESSION *session,
 
 void ssh2_ed25519_free(ssh2_ed25519_ctx *ctx, LIBSSH2_SESSION *session)
 {
-    if(ctx)
+    if(ctx) {
+        libssh2_graviola_ed25519_key_free(ctx->private_key);
+        ssh2_explicit_zero(ctx, sizeof(*ctx));
         SSH2_FREE(session, ctx);
+    }
+}
+
+static int graviola_openssh_ed25519(LIBSSH2_SESSION *session,
+                                    const char *filename, const char *blob,
+                                    size_t blob_len, const char *passphrase,
+                                    libssh2_graviola_ed25519_key **key)
+{
+    struct string_buf *decrypted = NULL;
+    unsigned char *public_key, *private_key, *comment;
+    size_t public_len, private_len, comment_len;
+    unsigned char derived[32];
+    unsigned int padding = 1;
+    int rc;
+
+    *key = NULL;
+    rc = ssh2_openssh_pem_parse(session, filename, blob, blob_len,
+                                passphrase, &decrypted);
+    if(rc)
+        return rc;
+    rc = LIBSSH2_ERROR_KEYFILE_AUTH_FAILED;
+    if(ssh2_match_string(decrypted, "ssh-ed25519") ||
+       ssh2_get_string(decrypted, &public_key, &public_len) ||
+       public_len != 32 ||
+       ssh2_get_string(decrypted, &private_key, &private_len) ||
+       private_len != 64 ||
+       ssh2_get_string(decrypted, &comment, &comment_len))
+        goto out;
+    (void)comment;
+    (void)comment_len;
+    while(decrypted->dataptr < decrypted->data + decrypted->len) {
+        if(*decrypted->dataptr++ != padding++)
+            goto out;
+    }
+    *key = libssh2_graviola_ed25519_from_seed(private_key);
+    if(!*key || !libssh2_graviola_ed25519_public(*key, derived) ||
+       memcmp(derived, public_key, sizeof(derived)) ||
+       memcmp(derived, private_key + 32, sizeof(derived)))
+        goto out;
+    rc = 0;
+out:
+    if(rc) {
+        libssh2_graviola_ed25519_key_free(*key);
+        *key = NULL;
+        ssh2_err(session, rc, "Invalid Ed25519 private key");
+    }
+    ssh2_explicit_zero(derived, sizeof(derived));
+    ssh2_zero_free(session, decrypted->data, decrypted->len + 1);
+    decrypted->data = NULL;
+    ssh2_string_buf_free(session, decrypted);
+    return rc;
 }
 
 int ssh2_ed25519_new_priv(ssh2_ed25519_ctx **ctx, LIBSSH2_SESSION *session,
                           const char *filename, const char *blob,
                           size_t blob_len, const char *passphrase)
 {
-    (void)ctx; (void)session; (void)filename; (void)blob;
-    (void)blob_len; (void)passphrase;
-    return -1;
+    unsigned char *der = NULL;
+    size_t der_len = 0;
+    libssh2_graviola_ed25519_key *key = NULL;
+    int rc;
+
+    if(!ctx || !session)
+        return LIBSSH2_ERROR_BAD_USE;
+    *ctx = NULL;
+    rc = ssh2_pem_parse(session, "-----BEGIN PRIVATE KEY-----",
+                        "-----END PRIVATE KEY-----", filename, blob, blob_len,
+                        passphrase, &der, &der_len, NULL);
+    if(!rc && der) {
+        key = libssh2_graviola_ed25519_from_pkcs8(der, der_len);
+        ssh2_zero_free(session, der, der_len);
+        if(!key)
+            return ssh2_err(session, LIBSSH2_ERROR_KEYFILE_AUTH_FAILED,
+                            "Invalid Ed25519 PKCS#8 private key");
+    }
+    else {
+        rc = graviola_openssh_ed25519(session, filename, blob, blob_len,
+                                      passphrase, &key);
+        if(rc)
+            return rc;
+    }
+    *ctx = SSH2_CALLOC(session, sizeof(**ctx));
+    if(!*ctx) {
+        libssh2_graviola_ed25519_key_free(key);
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                        "Unable to allocate Ed25519 key");
+    }
+    (*ctx)->private_key = key;
+    if(!libssh2_graviola_ed25519_public(key, (*ctx)->public_key)) {
+        ssh2_ed25519_free(*ctx, session);
+        *ctx = NULL;
+        return ssh2_err(session, LIBSSH2_ERROR_KEYFILE_AUTH_FAILED,
+                        "Unable to derive Ed25519 public key");
+    }
+    return 0;
 }
 
 int ssh2_ed25519_sign(ssh2_ed25519_ctx *ctx, LIBSSH2_SESSION *session,
                       uint8_t **sig, size_t *sig_len,
                       const uint8_t *message, size_t message_len)
 {
-    (void)ctx; (void)session; (void)sig; (void)sig_len;
-    (void)message; (void)message_len;
-    return -1;
+    unsigned char *output;
+    if(!sig || !sig_len)
+        return -1;
+    *sig = NULL;
+    *sig_len = 0;
+    if(!ctx || !ctx->private_key)
+        return -1;
+    output = SSH2_ALLOC(session, SSH2_ED25519_SIG_LEN);
+    if(!output)
+        return -1;
+    if(!libssh2_graviola_ed25519_sign(ctx->private_key, message,
+                                       message_len, output)) {
+        SSH2_FREE(session, output);
+        return -1;
+    }
+    *sig = output;
+    *sig_len = SSH2_ED25519_SIG_LEN;
+    return 0;
+}
+
+static int graviola_pem_ctr_init(LIBSSH2_SESSION *session,
+                                 const struct crypt_method *method,
+                                 unsigned char *iv, int *free_iv,
+                                 unsigned char *secret, int *free_secret,
+                                 int encrypt, int privkeyfile, void **abstract)
+{
+    (void)session;
+    (void)method;
+    (void)encrypt;
+    if(!privkeyfile)
+        return -1;
+    *abstract = libssh2_graviola_aes256ctr_new(secret, iv);
+    if(!*abstract)
+        return -1;
+    *free_iv = 1;
+    *free_secret = 1;
+    return 0;
+}
+
+static int graviola_pem_ctr_crypt(LIBSSH2_SESSION *session, unsigned int seqno,
+                                  unsigned char *block, size_t size,
+                                  void **abstract, int firstlast)
+{
+    (void)session;
+    (void)seqno;
+    (void)firstlast;
+    return libssh2_graviola_aes256ctr_apply(*abstract, block, size) ? 0 : -1;
+}
+
+static int graviola_pem_ctr_dtor(LIBSSH2_SESSION *session, void **abstract)
+{
+    (void)session;
+    libssh2_graviola_aes256ctr_free(*abstract);
+    *abstract = NULL;
+    return 0;
+}
+
+const struct crypt_method *ssh2_graviola_pem_aes256ctr(void)
+{
+    static const struct crypt_method method = {
+        "aes256-ctr", "", 16, 16, 32, 0, 0,
+        &graviola_pem_ctr_init, NULL, &graviola_pem_ctr_crypt,
+        &graviola_pem_ctr_dtor, 0
+    };
+    return &method;
 }
 
 int ssh2_cipher_init(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
@@ -220,9 +371,41 @@ int ssh2_pub_privkey(LIBSSH2_SESSION *session, char **method,
                      const char *filename, const char *blob, size_t blob_len,
                      const char *passphrase)
 {
-    (void)session; (void)method; (void)pubkey; (void)pubkey_len;
-    (void)filename; (void)blob; (void)blob_len; (void)passphrase;
-    return -1;
+    static const char name[] = "ssh-ed25519";
+    ssh2_ed25519_ctx *ctx = NULL;
+    unsigned char *data, *p;
+    char *method_name;
+    size_t len = 4 + sizeof(name) - 1 + 4 + 32;
+    int rc;
+    if(!method || !pubkey || !pubkey_len)
+        return LIBSSH2_ERROR_BAD_USE;
+    *method = NULL;
+    *pubkey = NULL;
+    *pubkey_len = 0;
+    rc = ssh2_ed25519_new_priv(&ctx, session, filename, blob, blob_len,
+                                passphrase);
+    if(rc)
+        return rc;
+    method_name = SSH2_ALLOC(session, sizeof(name));
+    data = SSH2_ALLOC(session, len);
+    if(!method_name || !data) {
+        if(method_name)
+            SSH2_FREE(session, method_name);
+        if(data)
+            SSH2_FREE(session, data);
+        ssh2_ed25519_free(ctx, session);
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                        "Unable to allocate Ed25519 public key");
+    }
+    memcpy(method_name, name, sizeof(name));
+    p = data;
+    ssh2_store_str(&p, name, sizeof(name) - 1);
+    ssh2_store_str(&p, ctx->public_key, 32);
+    ssh2_ed25519_free(ctx, session);
+    *method = method_name;
+    *pubkey = data;
+    *pubkey_len = len;
+    return 0;
 }
 
 #endif

@@ -5,6 +5,16 @@
 #include <stdint.h>
 
 typedef struct libssh2_graviola_ssh_cipher libssh2_graviola_ssh_cipher;
+typedef struct libssh2_graviola_ed25519_key libssh2_graviola_ed25519_key;
+typedef struct libssh2_graviola_aes256ctr libssh2_graviola_aes256ctr;
+libssh2_graviola_aes256ctr *libssh2_graviola_aes256ctr_new(const uint8_t key[32], const uint8_t iv[16]);
+int libssh2_graviola_aes256ctr_apply(libssh2_graviola_aes256ctr *ctx, uint8_t *data, size_t len);
+void libssh2_graviola_aes256ctr_free(libssh2_graviola_aes256ctr *ctx);
+libssh2_graviola_ed25519_key *libssh2_graviola_ed25519_from_seed(const uint8_t seed[32]);
+libssh2_graviola_ed25519_key *libssh2_graviola_ed25519_from_pkcs8(const uint8_t *der, size_t len);
+int libssh2_graviola_ed25519_public(const libssh2_graviola_ed25519_key *key, uint8_t out[32]);
+int libssh2_graviola_ed25519_sign(const libssh2_graviola_ed25519_key *key, const uint8_t *message, size_t len, uint8_t out[64]);
+void libssh2_graviola_ed25519_key_free(libssh2_graviola_ed25519_key *key);
 libssh2_graviola_ssh_cipher *libssh2_graviola_ssh_cipher_new(const uint8_t key[64]);
 int libssh2_graviola_ssh_cipher_length(const libssh2_graviola_ssh_cipher *ctx, uint32_t seq, const uint8_t input[4], uint8_t out[4]);
 int libssh2_graviola_ssh_cipher_packet(libssh2_graviola_ssh_cipher *ctx, uint32_t seq, uint8_t *packet, size_t len, int encrypt);
