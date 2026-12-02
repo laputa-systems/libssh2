@@ -11,3 +11,6 @@ crate-type = ["staticlib"]
 [dependencies]
 graviola = { git = "https://github.com/laputa-systems/graviola", rev = "8b689d275ba52064f25ac4fefb8212bd2d858f39" }
 zeroize = "1.8"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(libssh2_ffi_test)"] }

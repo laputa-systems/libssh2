@@ -7,6 +7,56 @@ use graviola::signing::eddsa::Ed25519VerifyingKey;
 use std::slice;
 use zeroize::Zeroize;
 
+#[cfg(libssh2_ffi_test)]
+static INJECT_HASH_PANIC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(libssh2_ffi_test)]
+static HASH_PANIC_OBSERVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(libssh2_ffi_test)]
+#[unsafe(no_mangle)]
+pub extern "C" fn libssh2_graviola_test_hash_panic(skip: u32) {
+    HASH_PANIC_OBSERVED.store(false, std::sync::atomic::Ordering::SeqCst);
+    INJECT_HASH_PANIC.store(skip as usize + 1, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(libssh2_ffi_test)]
+#[unsafe(no_mangle)]
+pub extern "C" fn libssh2_graviola_test_hash_panic_observed() -> i32 {
+    i32::from(HASH_PANIC_OBSERVED.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+#[cfg(libssh2_ffi_test)]
+fn inject_hash_panic() -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut remaining = INJECT_HASH_PANIC.load(SeqCst);
+    loop {
+        if remaining == 0 {
+            return false;
+        }
+        match INJECT_HASH_PANIC.compare_exchange(remaining, remaining - 1, SeqCst, SeqCst) {
+            Ok(_) => return remaining == 1,
+            Err(current) => remaining = current,
+        }
+    }
+}
+
+#[cfg(panic = "abort")]
+compile_error!("the libssh2 Graviola bridge requires panic=unwind");
+
+macro_rules! ffi_guard {
+    ($fallback:expr, $body:block) => {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $body)).unwrap_or($fallback)
+    };
+}
+
+macro_rules! ffi_cleanup {
+    ($body:block) => {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $body)).is_err() {
+            std::process::abort();
+        }
+    };
+}
+
 pub struct SshCipher {
     cipher: SshChaCha20Poly1305,
     packets: u64,
@@ -16,10 +66,12 @@ pub struct SshCipher {
 /// # Safety
 /// `key` must be readable for 64 bytes.
 pub unsafe extern "C" fn libssh2_graviola_ssh_cipher_new(key: *const u8) -> *mut SshCipher {
+    ffi_guard!(std::ptr::null_mut(), {
     // SAFETY: the caller guarantees a readable key allocation.
     let Some(key) = (unsafe { input(key, 64) }) else { return std::ptr::null_mut() };
     let Ok(key) = <&[u8; 64]>::try_from(key) else { return std::ptr::null_mut() };
     Box::into_raw(Box::new(SshCipher { cipher: SshChaCha20Poly1305::new(key), packets: 0 }))
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -28,11 +80,13 @@ pub unsafe extern "C" fn libssh2_graviola_ssh_cipher_new(key: *const u8) -> *mut
 pub unsafe extern "C" fn libssh2_graviola_ssh_cipher_length(
     ctx: *const SshCipher, seq: u32, encrypted: *const u8, out: *mut u8,
 ) -> i32 {
+    ffi_guard!(0, {
     // SAFETY: the caller supplies a live context and readable input.
     let (Some(ctx), Some(input)) = (unsafe { ctx.as_ref() }, unsafe { input(encrypted, 4) }) else { return 0 };
     let Ok(input) = <[u8; 4]>::try_from(input) else { return 0 };
     // SAFETY: the caller guarantees a writable four-byte output.
     i32::from(unsafe { write(out, &ctx.cipher.decrypt_length(seq, input)) })
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -41,6 +95,7 @@ pub unsafe extern "C" fn libssh2_graviola_ssh_cipher_length(
 pub unsafe extern "C" fn libssh2_graviola_ssh_cipher_packet(
     ctx: *mut SshCipher, seq: u32, packet: *mut u8, len: usize, encrypt: i32,
 ) -> i32 {
+    ffi_guard!(0, {
     if packet.is_null() || len < 4 || len > isize::MAX as usize - 16 { return 0; }
     // SAFETY: the caller supplies a live exclusive context.
     let Some(ctx) = (unsafe { ctx.as_mut() }) else { return 0 };
@@ -64,16 +119,19 @@ pub unsafe extern "C" fn libssh2_graviola_ssh_cipher_packet(
         let data = unsafe { slice::from_raw_parts_mut(packet, len) };
         i32::from(ctx.cipher.open(seq, data, &tag).is_ok())
     }
+    })
 }
 
 #[unsafe(no_mangle)]
 /// # Safety
 /// `ctx` must be null or a live, uniquely owned cipher context returned by `libssh2_graviola_ssh_cipher_new`.
 pub unsafe extern "C" fn libssh2_graviola_ssh_cipher_free(ctx: *mut SshCipher) {
+    ffi_cleanup!({
     if !ctx.is_null() {
         // SAFETY: the caller transfers its live context to this function.
         drop(unsafe { Box::from_raw(ctx) });
     }
+    })
 }
 
 pub enum Hash {
@@ -97,6 +155,7 @@ pub enum HmacContext {
 /// # Safety
 /// `key` must be readable for `len` bytes when `len` is nonzero.
 pub unsafe extern "C" fn libssh2_graviola_hmac_new(algorithm: u32, key: *const u8, len: usize) -> *mut HmacContext {
+    ffi_guard!(std::ptr::null_mut(), {
     // SAFETY: the caller supplies a readable key buffer of len bytes.
     let Some(key) = (unsafe { input(key, len) }) else { return std::ptr::null_mut() };
     let ctx = match algorithm {
@@ -105,12 +164,14 @@ pub unsafe extern "C" fn libssh2_graviola_hmac_new(algorithm: u32, key: *const u
         _ => return std::ptr::null_mut(),
     };
     Box::into_raw(Box::new(ctx))
+    })
 }
 
 #[unsafe(no_mangle)]
 /// # Safety
 /// `ctx` must be a live, exclusively borrowed context; `data` must be readable for `len` bytes.
 pub unsafe extern "C" fn libssh2_graviola_hmac_update(ctx: *mut HmacContext, data: *const u8, len: usize) -> i32 {
+    ffi_guard!(0, {
     // SAFETY: the caller owns a live context and a readable input buffer.
     let (Some(ctx), Some(data)) = (unsafe { ctx.as_mut() }, unsafe { input(data, len) }) else { return 0 };
     match ctx {
@@ -118,12 +179,14 @@ pub unsafe extern "C" fn libssh2_graviola_hmac_update(ctx: *mut HmacContext, dat
         HmacContext::Sha256(h) => h.update(data),
     }
     1
+    })
 }
 
 #[unsafe(no_mangle)]
 /// # Safety
 /// `ctx` must be live and `out` must be writable for `len` bytes without overlapping it.
 pub unsafe extern "C" fn libssh2_graviola_hmac_finish(ctx: *const HmacContext, out: *mut u8, len: usize) -> i32 {
+    ffi_guard!(0, {
     // SAFETY: the caller owns a live context.
     let Some(ctx) = (unsafe { ctx.as_ref() }) else { return 0 };
     if out.is_null() || len > isize::MAX as usize { return 0; }
@@ -135,16 +198,19 @@ pub unsafe extern "C" fn libssh2_graviola_hmac_finish(ctx: *const HmacContext, o
     // SAFETY: the caller guarantees a writable allocation of len bytes.
     unsafe { std::ptr::copy_nonoverlapping(digest.as_ptr(), out, digest.len()) };
     1
+    })
 }
 
 #[unsafe(no_mangle)]
 /// # Safety
 /// `ctx` must be null or a live, uniquely owned context returned by `libssh2_graviola_hmac_new`.
 pub unsafe extern "C" fn libssh2_graviola_hmac_free(ctx: *mut HmacContext) {
+    ffi_cleanup!({
     if !ctx.is_null() {
         // SAFETY: the caller transfers its live context to this function.
         drop(unsafe { Box::from_raw(ctx) });
     }
+    })
 }
 
 impl HmacSha1 {
@@ -205,7 +271,9 @@ impl Hash {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn libssh2_graviola_hash_new(algorithm: u32) -> *mut Hash {
-    Hash::new(algorithm).map_or(std::ptr::null_mut(), |h| Box::into_raw(Box::new(h)))
+    ffi_guard!(std::ptr::null_mut(), {
+        Hash::new(algorithm).map_or(std::ptr::null_mut(), |h| Box::into_raw(Box::new(h)))
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -214,10 +282,17 @@ pub extern "C" fn libssh2_graviola_hash_new(algorithm: u32) -> *mut Hash {
 pub unsafe extern "C" fn libssh2_graviola_hash_update(
     ctx: *mut Hash, data: *const u8, len: usize,
 ) -> i32 {
+    ffi_guard!(0, {
     // SAFETY: the caller owns a live context and a readable input buffer.
     let (Some(ctx), Some(data)) = (unsafe { ctx.as_mut() }, unsafe { input(data, len) }) else { return 0 };
+    #[cfg(libssh2_ffi_test)]
+    if matches!(&*ctx, Hash::Sha256(_)) && inject_hash_panic() {
+        HASH_PANIC_OBSERVED.store(true, std::sync::atomic::Ordering::SeqCst);
+        panic!("injected hash failure");
+    }
     ctx.update(data);
     1
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -226,6 +301,7 @@ pub unsafe extern "C" fn libssh2_graviola_hash_update(
 pub unsafe extern "C" fn libssh2_graviola_hash_finish(
     ctx: *mut Hash, out: *mut u8, out_len: usize,
 ) -> i32 {
+    ffi_guard!(0, {
     if ctx.is_null() { return 0; }
     // SAFETY: the caller transfers its live context to this function.
     let hash = unsafe { Box::from_raw(ctx) }.finish();
@@ -233,16 +309,19 @@ pub unsafe extern "C" fn libssh2_graviola_hash_finish(
     // SAFETY: the caller guarantees a writable allocation of out_len bytes.
     unsafe { std::ptr::copy_nonoverlapping(hash.as_ptr(), out, hash.len()) };
     1
+    })
 }
 
 #[unsafe(no_mangle)]
 /// # Safety
 /// `ctx` must be null or a live, uniquely owned context returned by `libssh2_graviola_hash_new`.
 pub unsafe extern "C" fn libssh2_graviola_hash_free(ctx: *mut Hash) {
+    ffi_cleanup!({
     if !ctx.is_null() {
         // SAFETY: the caller transfers its live context to this function.
         drop(unsafe { Box::from_raw(ctx) });
     }
+    })
 }
 
 unsafe fn input<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
@@ -271,23 +350,27 @@ unsafe fn write<const N: usize>(out: *mut u8, bytes: &[u8; N]) -> bool {
 pub unsafe extern "C" fn libssh2_graviola_x25519_public(
     private: *const u8, out: *mut u8,
 ) -> i32 {
+    ffi_guard!(0, {
     // SAFETY: this function forwards the caller's buffer contract.
     let Some(private) = (unsafe { input(private, 32) }) else { return 0 };
     let Ok(key) = StaticPrivateKey::try_from_slice(private) else { return 0 };
     // SAFETY: this function forwards the caller's buffer contract.
     i32::from(unsafe { write(out, &key.public_key().as_bytes()) })
+    })
 }
 
 #[unsafe(no_mangle)]
 /// # Safety
 /// `out` must be writable for `len` bytes.
 pub unsafe extern "C" fn libssh2_graviola_random(out: *mut u8, len: usize) -> i32 {
+    ffi_guard!(0, {
     if out.is_null() || len > isize::MAX as usize {
         return 0;
     }
     // SAFETY: the caller guarantees a writable allocation of len bytes.
     let out = unsafe { slice::from_raw_parts_mut(out, len) };
     i32::from(graviola::random::fill(out).is_ok())
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -296,6 +379,7 @@ pub unsafe extern "C" fn libssh2_graviola_random(out: *mut u8, len: usize) -> i3
 pub unsafe extern "C" fn libssh2_graviola_x25519_shared(
     private: *const u8, peer: *const u8, out: *mut u8,
 ) -> i32 {
+    ffi_guard!(0, {
     // SAFETY: this function forwards the caller's buffer contract.
     let (Some(private), Some(peer)) = (unsafe { input(private, 32) }, unsafe { input(peer, 32) }) else { return 0 };
     let (Ok(key), Ok(peer)) = (StaticPrivateKey::try_from_slice(private), PublicKey::try_from_slice(peer)) else { return 0 };
@@ -305,6 +389,7 @@ pub unsafe extern "C" fn libssh2_graviola_x25519_shared(
     let ok = unsafe { write(out, &bytes) };
     bytes.zeroize();
     i32::from(ok)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -313,15 +398,26 @@ pub unsafe extern "C" fn libssh2_graviola_x25519_shared(
 pub unsafe extern "C" fn libssh2_graviola_ed25519_verify(
     public: *const u8, signature: *const u8, message: *const u8, message_len: usize,
 ) -> i32 {
+    ffi_guard!(0, {
     // SAFETY: this function forwards the caller's buffer contract.
     let (Some(public), Some(signature), Some(message)) = (unsafe { input(public, 32) }, unsafe { input(signature, 64) }, unsafe { input(message, message_len) }) else { return 0 };
     let Ok(key) = Ed25519VerifyingKey::from_bytes(public) else { return 0 };
     i32::from(key.verify(signature, message).is_ok())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    extern "C" fn panic_fixture() -> i32 {
+        ffi_guard!(0, { panic!("injected provider failure") })
+    }
+
+    #[test]
+    fn panic_at_c_boundary_returns_failure() {
+        assert_eq!(panic_fixture(), 0);
+    }
 
     fn hex<const N: usize>(s: &str) -> [u8; N] {
         assert_eq!(s.len(), N * 2);

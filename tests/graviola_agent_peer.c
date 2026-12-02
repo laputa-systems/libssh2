@@ -6,6 +6,11 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#ifdef LIBSSH2_FFI_PANIC_TEST
+extern void libssh2_graviola_test_hash_panic(unsigned int skip);
+extern int libssh2_graviola_test_hash_panic_observed(void);
+#endif
+
 int main(int argc, char **argv)
 {
     struct sockaddr_in address = {0};
@@ -17,8 +22,15 @@ int main(int argc, char **argv)
     const char *hostkey;
     size_t key_len;
     int key_type, port, fd = -1, status = 1;
+#ifdef LIBSSH2_FFI_PANIC_TEST
+    int inject_panic = argc == 4;
+#endif
 
-    if(argc != 3)
+    if(argc != 3
+#ifdef LIBSSH2_FFI_PANIC_TEST
+       && argc != 4
+#endif
+       )
         return 2;
     port = atoi(argv[1]);
     if(port < 1 || port > 65535 || libssh2_init(0))
@@ -33,8 +45,26 @@ int main(int argc, char **argv)
     if(!session)
         goto done;
     libssh2_session_set_timeout(session, 5000);
-    if(libssh2_session_handshake(session, fd))
+#ifdef LIBSSH2_FFI_PANIC_TEST
+    if(inject_panic)
+        libssh2_graviola_test_hash_panic(1);
+#endif
+    if(libssh2_session_handshake(session, fd)) {
+#ifdef LIBSSH2_FFI_PANIC_TEST
+        if(inject_panic)
+            fprintf(stderr, "injected panic observed=%d last_error=%d\n",
+                    libssh2_graviola_test_hash_panic_observed(),
+                    libssh2_session_last_errno(session));
+        if(inject_panic && libssh2_graviola_test_hash_panic_observed() &&
+           libssh2_session_last_errno(session) == LIBSSH2_ERROR_KEY_EXCHANGE_FAILURE)
+            status = 5;
+#endif
         goto done;
+    }
+#ifdef LIBSSH2_FFI_PANIC_TEST
+    if(inject_panic)
+        goto done;
+#endif
     known = libssh2_knownhost_init(session);
     if(!known || libssh2_knownhost_readfile(known, argv[2],
                                            LIBSSH2_KNOWNHOST_FILE_OPENSSH) < 0)
