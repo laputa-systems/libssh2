@@ -22,7 +22,7 @@ dependencies = [
 [[package]]
 name = "graviola"
 version = "0.4.5"
-source = "git+https://github.com/laputa-systems/graviola?rev=822589dcd0aeba58a35fc884ce59f47925ceff94#822589dcd0aeba58a35fc884ce59f47925ceff94"
+source = "git+https://github.com/laputa-systems/graviola?rev=56f9baa6398b6118267795858775698759b074a3#56f9baa6398b6118267795858775698759b074a3"
 dependencies = [
  "cfg-if",
  "getrandom",
