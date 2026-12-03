@@ -73,7 +73,7 @@ The following options are available:
    information, visit:
    <https://cmake.org/cmake/help/v3.18/manual/cmake-packages.7.html>
 
-   The experimental Linux `Graviola` backend requires
+   The experimental Linux and Darwin `Graviola` backend requires
    `GRAVIOLA_BRIDGE_LIBRARY` to name the built `graviola-bridge` archive.
    It supports Curve25519 key exchange, Ed25519 host keys, ChaCha20-Poly1305,
    and Ed25519 authentication by SSH agent, OpenSSH private key, or unencrypted

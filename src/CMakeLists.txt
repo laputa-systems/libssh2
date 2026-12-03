@@ -122,7 +122,7 @@ if(BUILD_SHARED_LIBS)
   target_compile_definitions(${LIB_SHARED} PRIVATE ${CRYPTO_BACKEND_DEFINE} ${_libssh2_definitions} ${LIB_SHARED_DEFINITIONS})
   set_property(TARGET ${LIB_SHARED} APPEND PROPERTY COMPILE_OPTIONS "${LIBSSH2_PICKY_C_FLAGS}" "${LIB_SHARED_C_FLAGS}")
   target_link_libraries(${LIB_SHARED} PRIVATE ${LIBSSH2_LIBS})
-  if(CRYPTO_BACKEND STREQUAL "Graviola")
+  if(CRYPTO_BACKEND STREQUAL "Graviola" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(${LIB_SHARED} PRIVATE "-Wl,-z,defs")
   endif()
   set_target_properties(${LIB_SHARED} PROPERTIES
