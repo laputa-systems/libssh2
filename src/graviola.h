@@ -37,8 +37,14 @@
 #define SSH2_SHA512_ALG 512
 #define ssh2_hmac_ctx libssh2_graviola_hmac_ctx *
 
-struct graviola_ed25519_ctx { unsigned char public_key[32]; };
+struct graviola_ed25519_ctx {
+    unsigned char public_key[32];
+    libssh2_graviola_ed25519_key *private_key;
+};
 #define ssh2_ed25519_ctx struct graviola_ed25519_ctx
+
+struct crypt_method;
+const struct crypt_method *ssh2_graviola_pem_aes256ctr(void);
 
 struct graviola_bn { unsigned char data[32]; size_t len; };
 #define ssh2_bn struct graviola_bn

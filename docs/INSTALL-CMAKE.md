@@ -76,8 +76,10 @@ The following options are available:
    The experimental Linux `Graviola` backend requires
    `GRAVIOLA_BRIDGE_LIBRARY` to name the built `graviola-bridge` archive.
    It supports Curve25519 key exchange, Ed25519 host keys, ChaCha20-Poly1305,
-   and Ed25519 SSH-agent authentication. File-based private keys and other key
-   exchanges, host keys, and ciphers are unavailable.
+   and Ed25519 authentication by SSH agent, OpenSSH private key, or unencrypted
+   PKCS#8 private key. OpenSSH keys may use bcrypt and AES-256-CTR encryption.
+   Other private-key formats, encrypted PKCS#8, and other key exchanges, host
+   keys, and transport ciphers are unavailable.
    Build the archive with `cargo build --locked --release --manifest-path
    graviola-bridge/Cargo.toml` and point `GRAVIOLA_BRIDGE_LIBRARY` at
    `graviola-bridge/target/release/libgraviola_ssh2_bridge.a`.

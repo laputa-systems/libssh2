@@ -2,8 +2,9 @@ use graviola::hashing::sha2::{Sha256Context, Sha384Context, Sha512Context};
 use graviola::hashing::sha1::Sha1Context;
 use graviola::hashing::{hmac::Hmac, Sha256};
 use graviola::aead::SshChaCha20Poly1305;
+use graviola::cipher::Aes256Ctr;
 use graviola::key_agreement::x25519::{PublicKey, StaticPrivateKey};
-use graviola::signing::eddsa::Ed25519VerifyingKey;
+use graviola::signing::eddsa::{Ed25519SigningKey, Ed25519VerifyingKey};
 use std::slice;
 use zeroize::Zeroize;
 
@@ -55,6 +56,48 @@ macro_rules! ffi_cleanup {
             std::process::abort();
         }
     };
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// `key` and `iv` must be readable for 32 and 16 bytes respectively.
+pub unsafe extern "C" fn libssh2_graviola_aes256ctr_new(key: *const u8, iv: *const u8) -> *mut Aes256Ctr {
+    ffi_guard!(std::ptr::null_mut(), {
+        // SAFETY: the caller supplies readable key and IV buffers.
+        let (Some(key), Some(iv)) = (unsafe { input(key, 32) }, unsafe { input(iv, 16) }) else { return std::ptr::null_mut() };
+        let (Ok(key), Ok(iv)) = (<&[u8; 32]>::try_from(key), <&[u8; 16]>::try_from(iv)) else { return std::ptr::null_mut() };
+        Box::into_raw(Box::new(Aes256Ctr::new(key, iv)))
+    })
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// `ctx` must be a live exclusive context; `data` must be writable for `len` bytes without overlapping it.
+pub unsafe extern "C" fn libssh2_graviola_aes256ctr_apply(ctx: *mut Aes256Ctr, data: *mut u8, len: usize) -> i32 {
+    ffi_guard!(0, {
+        // SAFETY: the caller supplies a live exclusive context.
+        let Some(ctx) = (unsafe { ctx.as_mut() }) else { return 0 };
+        if len > isize::MAX as usize || (len != 0 && data.is_null()) { return 0; }
+        let data = if len == 0 {
+            &mut []
+        } else {
+            // SAFETY: the caller supplies a writable, nonoverlapping buffer.
+            unsafe { slice::from_raw_parts_mut(data, len) }
+        };
+        i32::from(ctx.apply_keystream(data).is_ok())
+    })
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// `ctx` must be null or a live, uniquely owned context returned by this bridge.
+pub unsafe extern "C" fn libssh2_graviola_aes256ctr_free(ctx: *mut Aes256Ctr) {
+    ffi_cleanup!({
+        if !ctx.is_null() {
+            // SAFETY: ownership of the live context is transferred to this call.
+            drop(unsafe { Box::from_raw(ctx) });
+        }
+    });
 }
 
 pub struct SshCipher {
@@ -406,6 +449,70 @@ pub unsafe extern "C" fn libssh2_graviola_ed25519_verify(
     })
 }
 
+#[unsafe(no_mangle)]
+/// # Safety
+/// `seed` must be readable for 32 bytes.
+pub unsafe extern "C" fn libssh2_graviola_ed25519_from_seed(seed: *const u8) -> *mut Ed25519SigningKey {
+    ffi_guard!(std::ptr::null_mut(), {
+        // SAFETY: the caller supplies a readable 32-byte seed.
+        let Some(seed) = (unsafe { input(seed, 32) }) else { return std::ptr::null_mut() };
+        match Ed25519SigningKey::from_bytes(seed) {
+            Ok(key) => Box::into_raw(Box::new(key)),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// `der` must be readable for `len` bytes when `len` is nonzero.
+pub unsafe extern "C" fn libssh2_graviola_ed25519_from_pkcs8(der: *const u8, len: usize) -> *mut Ed25519SigningKey {
+    ffi_guard!(std::ptr::null_mut(), {
+        // SAFETY: the caller supplies the readable DER buffer.
+        let Some(der) = (unsafe { input(der, len) }) else { return std::ptr::null_mut() };
+        match Ed25519SigningKey::from_pkcs8_der(der) {
+            Ok(key) => Box::into_raw(Box::new(key)),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// `key` must be live and `out` must be writable for 32 bytes without overlapping it.
+pub unsafe extern "C" fn libssh2_graviola_ed25519_public(key: *const Ed25519SigningKey, out: *mut u8) -> i32 {
+    ffi_guard!(0, {
+        // SAFETY: the caller supplies a live key.
+        let Some(key) = (unsafe { key.as_ref() }) else { return 0 };
+        // SAFETY: the caller supplies the writable output buffer.
+        i32::from(unsafe { write(out, &key.public_key().as_bytes()) })
+    })
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// `key` must be live, `message` readable for `len` bytes, and `out` writable for 64 bytes without overlapping either.
+pub unsafe extern "C" fn libssh2_graviola_ed25519_sign(key: *const Ed25519SigningKey, message: *const u8, len: usize, out: *mut u8) -> i32 {
+    ffi_guard!(0, {
+        // SAFETY: the caller supplies a live key and readable message.
+        let (Some(key), Some(message)) = (unsafe { key.as_ref() }, unsafe { input(message, len) }) else { return 0 };
+        // SAFETY: the caller supplies the writable output buffer.
+        i32::from(unsafe { write(out, &key.sign(message)) })
+    })
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// `key` must be null or a live, uniquely owned key returned by this bridge.
+pub unsafe extern "C" fn libssh2_graviola_ed25519_key_free(key: *mut Ed25519SigningKey) {
+    ffi_cleanup!({
+        if !key.is_null() {
+            // SAFETY: ownership of the live key is transferred to this call.
+            drop(unsafe { Box::from_raw(key) });
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,6 +533,59 @@ mod tests {
             *b = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap();
         }
         result
+    }
+
+    #[test]
+    fn ed25519_seed_and_pkcs8_sign_with_matching_public_key() {
+        let seed = hex::<32>("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+        let expected_public = hex::<32>("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+        let expected_signature = hex::<64>("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
+        let signing_key = Ed25519SigningKey::from_bytes(&seed).unwrap();
+        let mut der = [0u8; 128];
+        let der = signing_key.to_pkcs8_der(&mut der).unwrap();
+        // SAFETY: the test buffers are live for their stated lengths and keys are freed once.
+        unsafe {
+            let seeded = libssh2_graviola_ed25519_from_seed(seed.as_ptr());
+            let parsed = libssh2_graviola_ed25519_from_pkcs8(der.as_ptr(), der.len());
+            assert!(!seeded.is_null() && !parsed.is_null());
+            for key in [seeded, parsed] {
+                let mut public = [0u8; 32];
+                let mut signature = [0u8; 64];
+                assert_eq!(libssh2_graviola_ed25519_public(key, public.as_mut_ptr()), 1);
+                assert_eq!(public, expected_public);
+                assert_eq!(libssh2_graviola_ed25519_sign(key, std::ptr::null(), 0, signature.as_mut_ptr()), 1);
+                assert_eq!(signature, expected_signature);
+                libssh2_graviola_ed25519_key_free(key);
+            }
+            assert!(libssh2_graviola_ed25519_from_pkcs8(std::ptr::null(), 0).is_null());
+        }
+    }
+
+    #[test]
+    fn aes256ctr_bridge_streams_and_rejects_counter_wrap() {
+        let key = hex::<32>("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+        let iv = hex::<16>("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+        let mut data = hex::<32>("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
+        let expected = hex::<32>("601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5");
+        // SAFETY: the test arrays are live and nonoverlapping, and each context is freed once.
+        unsafe {
+            let ctx = libssh2_graviola_aes256ctr_new(key.as_ptr(), iv.as_ptr());
+            assert!(!ctx.is_null());
+            assert_eq!(libssh2_graviola_aes256ctr_apply(ctx, std::ptr::null_mut(), 0), 1);
+            assert_eq!(libssh2_graviola_aes256ctr_apply(ctx, data.as_mut_ptr(), 7), 1);
+            assert_eq!(libssh2_graviola_aes256ctr_apply(ctx, data.as_mut_ptr().add(7), 25), 1);
+            assert_eq!(data, expected);
+            libssh2_graviola_aes256ctr_free(ctx);
+
+            let ctx = libssh2_graviola_aes256ctr_new(key.as_ptr(), [0xff; 16].as_ptr());
+            assert!(!ctx.is_null());
+            let mut bytes = [0u8; 17];
+            assert_eq!(libssh2_graviola_aes256ctr_apply(ctx, bytes.as_mut_ptr(), bytes.len()), 0);
+            assert_eq!(bytes, [0u8; 17]);
+            assert_eq!(libssh2_graviola_aes256ctr_apply(ctx, bytes.as_mut_ptr(), 16), 1);
+            assert_eq!(libssh2_graviola_aes256ctr_apply(ctx, bytes.as_mut_ptr().add(16), 1), 0);
+            libssh2_graviola_aes256ctr_free(ctx);
+        }
     }
 
     #[test]

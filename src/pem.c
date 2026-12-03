@@ -515,6 +515,11 @@ static int pem_parse_data_openssh(LIBSSH2_SESSION *session,
             }
         }
 
+#ifdef LIBSSH2_GRAVIOLA
+        if(!method && SSH2_IS_LITERAL(ciphername, ciphername_len, "aes256-ctr"))
+            method = ssh2_graviola_pem_aes256ctr();
+#endif
+
         /* None of the available crypt methods were able to decrypt the key */
 
         if(!method) {
