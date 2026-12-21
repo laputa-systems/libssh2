@@ -9,7 +9,7 @@ name = "graviola_ssh2_bridge"
 crate-type = ["staticlib"]
 
 [dependencies]
-graviola = { git = "https://github.com/laputa-systems/graviola", rev = "56f9baa6398b6118267795858775698759b074a3" }
+graviola = { git = "https://github.com/laputa-systems/graviola", rev = "2c22cbad2abbd74471e75636faae1ba426d6dc16" }
 zeroize = "1.8"
 
 [lints.rust]
